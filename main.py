@@ -14,7 +14,7 @@ from hardware import (
 app = FastAPI(
     title="SpecWise AI",
     description="Local Linux Hardware Q&A Assistant",
-    version="2.0"
+    version="2.2"
 )
 
 OLLAMA_URL = "http://172.20.128.1:11434/api/generate"
@@ -61,6 +61,7 @@ def gpu():
 @app.post("/ask")
 def ask_question(request: Question):
     question = request.question.strip()
+    question_lower = question.lower()
 
     if not question:
         return {
@@ -71,17 +72,88 @@ def ask_question(request: Question):
 
     hardware_data = get_all_hardware()
 
+    # Direct CPU answer using live system data
+    if "cpu" in question_lower or "processor" in question_lower:
+        cpu_data = hardware_data.get("cpu", {})
+
+        processor = cpu_data.get("processor")
+        cores = cpu_data.get("cores")
+        architecture = cpu_data.get("architecture")
+
+        if processor:
+            answer = (
+                f"Your computer has an {processor} processor "
+                f"with {cores} cores. "
+                f"Its architecture is {architecture}. "
+                "In simple words, the CPU is the brain of your computer "
+                "that processes instructions and runs programs."
+            )
+        else:
+            answer = "CPU information is not available in the hardware data collected."
+
+        return {
+            "question": question,
+            "answer": answer,
+            "source": "Live system data"
+        }
+
+    # Direct GPU answer using live system data
+    if "gpu" in question_lower or "graphics" in question_lower:
+        gpu_data = hardware_data.get("gpu", {}).get("gpu", [])
+
+        if gpu_data:
+            answer = (
+                f"The graphics device detected by your Linux environment is: "
+                f"{gpu_data[0]}. "
+                "This does not confirm your physical GPU model."
+            )
+        else:
+            answer = "GPU information is not available in the hardware data collected."
+
+        return {
+            "question": question,
+            "answer": answer,
+            "source": "Live system data"
+        }
+
+    # Direct disk answer using live system data
+    if "disk" in question_lower or "storage" in question_lower:
+        disks = hardware_data.get("disk", {}).get("blockdevices", [])
+
+        if disks:
+            disk_list = ", ".join(
+                f"{disk.get('name')}: {disk.get('size')}"
+                for disk in disks
+            )
+            answer = (
+                f"Your Linux environment detected these disks: {disk_list}. "
+                "These values show disk sizes, not available free space."
+            )
+        else:
+            answer = "Disk information is not available in the hardware data collected."
+
+        return {
+            "question": question,
+            "answer": answer,
+            "source": "Live system data"
+        }
+
     prompt = f"""
-You are SpecWise AI, a Linux hardware assistant.
+You are SpecWise AI, a reliable Linux hardware assistant.
 
-Answer the user's question using ONLY the live hardware information below.
-
-Rules:
-- Do not invent hardware specifications.
-- If information is missing, clearly say it is unavailable.
-- Keep the answer simple and beginner-friendly.
-- Answer only hardware-related questions.
-- If the question is unrelated to hardware, explain that you support CPU, RAM, GPU, and storage questions.
+RULES:
+1. Use only facts explicitly present in the LIVE HARDWARE DATA.
+2. Never guess or invent hardware specifications.
+3. Do not infer CPU generation, performance, age, or quality.
+4. Do not assume a detected GPU is the physical computer's GPU.
+5. Clearly distinguish total RAM from available RAM.
+6. Do not confuse disk size with free disk space.
+7. If a requested detail is absent, say:
+   "This information is not available in the hardware data collected."
+8. Explain technical terms in simple beginner-friendly words.
+9. Keep answers concise and relevant.
+10. Answer only questions related to CPU, RAM, GPU, or storage.
+11. Do not invent measurements, units, or facts.
 
 LIVE HARDWARE DATA:
 {json.dumps(hardware_data, indent=2)}
@@ -89,7 +161,7 @@ LIVE HARDWARE DATA:
 USER QUESTION:
 {question}
 
-ANSWER:
+Give a factual answer based strictly on the data above.
 """
 
     try:
@@ -98,7 +170,11 @@ ANSWER:
             json={
                 "model": MODEL,
                 "prompt": prompt,
-                "stream": False
+                "stream": False,
+                "options": {
+                    "temperature": 0,
+                    "num_predict": 180
+                }
             },
             timeout=120
         )
@@ -106,10 +182,10 @@ ANSWER:
         response.raise_for_status()
         result = response.json()
 
-        answer = result.get(
-            "response",
-            "The AI could not generate an answer."
-        ).strip()
+        answer = result.get("response", "").strip()
+
+        if not answer:
+            answer = "The AI did not generate an answer. Please try again."
 
         return {
             "question": question,
@@ -120,7 +196,7 @@ ANSWER:
     except requests.exceptions.ConnectionError:
         return {
             "question": question,
-            "answer": "Cannot connect to Ollama. Please check whether Ollama is running on Windows.",
+            "answer": "Cannot connect to Ollama. Please ensure Ollama is running on Windows.",
             "source": "Connection error"
         }
 
@@ -131,9 +207,9 @@ ANSWER:
             "source": "Timeout"
         }
 
-    except requests.exceptions.RequestException as error:
+    except requests.exceptions.RequestException:
         return {
             "question": question,
-            "answer": f"An error occurred while contacting Ollama: {error}",
+            "answer": "An error occurred while contacting the local AI model.",
             "source": "API error"
         }
