@@ -138,6 +138,30 @@ def ask_question(request: Question):
             "source": "Live system data"
         }
 
+    # Direct RAM answer using live system data
+    if "ram" in question_lower or "memory" in question_lower:
+        ram_data = hardware_data.get("memory", {})
+
+        total = ram_data.get("total_ram_gb")
+        available = ram_data.get("available_ram_gb")
+        used = ram_data.get("used_ram_percent")
+
+        if total is not None:
+            answer = (
+                f"Your system has {total} GB of total RAM, "
+                f"with {available} GB available. "
+                f"RAM usage is {used}%. "
+                "RAM temporarily stores data used by running programs."
+            )
+        else:
+            answer = "RAM information is not available in the hardware data collected."
+
+        return {
+            "question": question,
+            "answer": answer,
+            "source": "Live system data"
+        }
+
     prompt = f"""
 You are SpecWise AI, a reliable Linux hardware assistant.
 
